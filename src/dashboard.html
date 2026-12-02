@@ -1,0 +1,883 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Swarm Trial Explorer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#d9e4eb;color:#163042;font:16px/1.5 system-ui,sans-serif}main{max-width:960px;margin:auto;padding:32px 18px}section,fieldset{background:white;border:1px solid #ccd9de;border-radius:10px;padding:20px;margin:16px 0}fieldset{display:flex;gap:18px;flex-wrap:wrap}label{flex:1;min-width:130px;font-weight:600}select{display:block;margin-top:5px;width:100%;padding:8px;font:inherit}h2{margin:0}table{border-collapse:collapse;width:100%}th,td{text-align:left;border-bottom:1px solid #dce4e7;padding:8px}section{overflow:auto}#plot{min-width:260px}
+button,input{font:inherit}button{cursor:pointer} #trialRows tr{cursor:pointer}#trialRows tr:hover,#trialRows tr.active{background:#e2f2f0}td button{background:none;border:0;color:#075e65;text-decoration:underline}[id^="flightControls"]{display:flex;gap:14px;align-items:end;flex-wrap:wrap}[id^="flightControls"] label{min-width:120px}[id^="flightControls"] input{width:100%}.flight-chart{min-width:260px}#flightHeading{overflow-wrap:anywhere}main:has(#flightBody.dual){max-width:1580px}
+#flightBody.dual{display:grid;grid-template-columns:repeat(2,minmax(370px,1fr));gap:18px}
+.flight-panel{min-width:0}.flight-panel header{overflow-wrap:anywhere}.flight-panel h4{margin-bottom:2px}
+#compareChoice{width:auto;max-width:100%}.flight-panel .flight-chart{min-width:0}
+
+.evidence{margin-top:20px}.evidence legend{font-weight:700}
+.rule-controls{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+.rule-controls label{flex:0 1 auto}.rule-controls input[type=number]{display:block;width:9em;max-width:100%}
+.evidence textarea{display:block;width:100%;font:inherit;margin:.4rem 0;resize:vertical}
+.table-scroll{overflow:auto}.observation-list li{margin:.5rem 0;overflow-wrap:anywhere;white-space:pre-wrap}
+#analysisFiles{border-color:#92b9bf;background:#f4fafb}
+#analysisControls{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:12px}
+#analysisControls button{padding:.55rem 1rem;border:2px solid #075e65;border-radius:7px;
+    background:#075e65;color:white;font-weight:650}
+#analysisControls button+button{background:white;color:#075e65}
+#analysisControls button:hover:enabled{background:#064950;color:white}
+#analysisControls button:disabled{opacity:.65;cursor:wait}
+#analysisStatus:not([hidden]){margin:12px 0 0;padding:10px 12px;border:1px solid #92b9bf;
+    border-left:4px solid #215b63;border-radius:6px;color:#194954;background:#e4f4f5;font-weight:600}
+#analysisStatus[data-kind="success"]{color:#16452d;background:#e7f6eb;border-color:#428158}
+#analysisStatus[data-kind="error"]{color:#81261d;background:#fff0ec;border-color:#b84e40}
+.flight-pill{display:inline-block;padding:.15rem .55rem;border-radius:999px;font-size:.875rem;
+    font-weight:650;white-space:nowrap;border:1px solid}
+.flight-pill.detailed{background:#def3ec;color:#15513c;border-color:#80b8a3}
+.flight-pill.summary-only{background:#fff1d6;color:#67440b;border-color:#c29a55}
+.summary-banner{padding:12px 16px;border:1px solid #c29a55;border-left:5px solid #9e681a;
+    border-radius:7px;background:#fff1d6;color:#67440b;font-weight:700}
+#metricChoiceLabel{display:block;margin-top:12px;max-width:18rem}
+#metricChoiceLabel[hidden]{display:none}
+</style><script>/*PLOTLY*/</script></head>
+<body><main><h1>Swarm Trial Explorer</h1>
+<section id="analysisFiles" aria-labelledby="analysisFilesHeading"><h2 id="analysisFilesHeading">Save and restore analysis</h2><div id="analysisControls">
+<button id="saveAnalysis">Export analysis JSON</button>
+<button id="openAnalysis">Import analysis JSON</button>
+<input id="analysisFile" type="file" accept=".json,application/json" hidden>
+</div><p id="analysisStatus" role="status" hidden></p></section>
+<fieldset id="conditions"><legend>Trial condition</legend>
+<label>Environment<select id="environment"></select></label>
+<label>Method<select id="method"></select></label>
+<label>Swarm size<select id="swarm_size"></select></label>
+<label>Nominal noise (m)<select id="noise_nominal_m"></select></label></fieldset>
+<p id="empty" role="status" hidden>No data for this condition.</p>
+<div id="results"><section><h2>Goal reaching</h2><p id="stats" aria-live="polite"></p></section>
+<section><h2>Completion time</h2><p id="samples"></p><div id="plot"></div></section>
+<section><h2>Trials</h2><table><thead><tr><th>Trial ID</th><th>Flight detail</th><th>Outcome</th><th>Completion time (s)</th></tr></thead><tbody id="trialRows"></tbody></table></section></div>
+<section id="explorer"><h2>Flight explorer</h2><h3 id="flightHeading"></h3><p id="flightStatus" role="status"></p><label id="compareLabel" hidden>Compare with a detailed flight<select id="compareChoice"></select></label><label id="metricChoiceLabel" hidden>Active metric<select id="metricChoice">
+<option value="all">All swarm metrics</option><option value="distance">Minimum model distance</option>
+<option value="spread">RMS spread</option><option value="alignment">Direction alignment</option>
+</select></label><div id="flightBody"></div></section>
+<template id="detailTemplate"><div id="flightControls">
+<label>Interval start (s)<input id="start" type="number"></label>
+<label>Interval end (s)<input id="end" type="number"></label>
+<label>Mission time <output id="time"></output><input id="cursor" type="range" step="1"></label>
+<button id="play">Play</button>
+<label>Drone A<select id="pairA"></select></label><label>Drone B<select id="pairB"></select></label>
+<button id="closest">Locate closest pair at current time</button></div>
+<h3>Mission paths and current positions</h3><div class="flight-chart" id="scene"></div>
+<h3>Swarm metrics</h3><p>Drag horizontally on a metric to select an interval. Click a plotted sample to set the current time.</p>
+<div class="flight-chart" id="distance"></div><div class="flight-chart" id="spread"></div><div class="flight-chart" id="alignment"></div>
+<h3>Selected pair distance</h3><div class="flight-chart" id="pairDistance"></div>
+<h3>Individual logged speeds</h3><div class="flight-chart" id="speeds"></div>
+<fieldset class="evidence"><legend>Events of interest</legend>
+<div>
+<p>Each drone pair is checked at discrete 0.2 s samples. A missing sample or a distance at or above the threshold ends the run. Runs are kept separate across gaps. A run of k samples spans (k − 1) × 0.2 s from first to last.</p>
+<div class="rule-controls">
+<label>Threshold A (m)<input id="thresholdA" type="number" min="0" step="any" value="0.3"></label>
+<label>Consecutive samples (k)<input id="eventK" type="number" min="2" step="1" value="3"></label>
+<label><input id="compareThresholds" type="checkbox"> Compare thresholds</label>
+<label id="thresholdBLabel" hidden>Threshold B (m)<input id="thresholdB" type="number" min="0" step="any" value="0.4"></label>
+<button id="scanEvents">Scan selected interval</button>
+<button id="exportEvents" disabled>Export events JSON</button>
+</div>
+<p id="comparisonHelp" hidden>B is compared with A at the same k. Runs for the same pair that share a sample are retained, even if their bounds change or they split or join. Unmatched B runs are added and unmatched A runs are removed.</p>
+<p id="eventStatus" role="status">Scan the selected interval to find events.</p>
+<div class="table-scroll"><table id="eventTable" hidden><thead><tr><th>Result</th><th>Trial</th><th>Pair</th><th>Start–end (s)</th><th>Rule</th><th>Minimum (m)</th></tr></thead><tbody></tbody></table></div>
+</div></fieldset>
+<fieldset class="evidence"><legend>Manual observations</legend><div style="width:100%">
+<label>Note for the current interval, time, and pair<textarea id="observation" rows="3"></textarea></label>
+<button id="saveObservation">Save observation</button>
+<p id="observationStatus" role="status"></p>
+<ul id="observations" class="observation-list"></ul>
+</div></fieldset></template>
+</main><script>
+const trials = /*TRIALS*/;
+const allTimes = trials.map(row => row.completion_time_if_reached_s).filter(Number.isFinite);
+const completionRange = [Math.floor(Math.min(...allTimes))-0.5, Math.ceil(Math.max(...allTimes))+0.5];
+const filters = Array.from(document.querySelectorAll("#conditions select"));
+const defaults = ["forest", "continuous", "8", "0"];
+const plot = document.querySelector("#plot");
+const body = document.getElementById("trialRows");
+
+function render(rows) {
+    body.replaceChildren();
+    document.querySelector("#results").hidden = !rows.length;
+    document.querySelector("#empty").hidden = Boolean(rows.length);
+    if (plot.data) Plotly.purge(plot);
+    plot.replaceChildren();
+    if (!rows.length) return;
+    const successes = rows.filter(row => row.reached_goal_source === 1);
+    const timed = successes.filter(row => Number.isFinite(row.completion_time_if_reached_s));
+    const rate = (100 * successes.length / rows.length).toLocaleString(undefined, {maximumFractionDigits: 1});
+    document.querySelector("#stats").textContent =
+        "Total trials: " + rows.length + " · Reached goal: " + successes.length + " of " + rows.length + " (" + rate + "%)";
+    document.querySelector("#samples").textContent = "Successful sample count: " + successes.length;
+    if (timed.length) {
+        Plotly.newPlot(plot, [{
+            type:"scatter", mode:"markers", x:timed.map(r => r.completion_time_if_reached_s),
+            y:timed.map(r => r.trial_id), text:timed.map(r => r.experiment_id),
+            marker:{size:11,color:"#087e83"}, hovertemplate:"%{text}<br>%{x:.1f} s<extra></extra>"
+        }], {height:310, margin:{t:12,r:18,b:56,l:65},
+            xaxis:{title:{text:"Completion time (s)"},range:completionRange.slice()},
+            yaxis:{title:{text:"Trial number"},dtick:1,range:[10.5,0.5]}},
+            {responsive:true,displaylogo:false});
+    } else {
+        plot.textContent = "No successful completion times to plot.";
+    }
+    for (const row of rows) {
+        const tr = body.insertRow();
+        const button = document.createElement("button");
+        button.textContent = row.experiment_id;
+        tr.insertCell().append(button);
+        tr.onclick = () => openFlight(row, tr);
+        const pill = document.createElement("span");
+        pill.className = row.trajectory_available ? "flight-pill detailed" : "flight-pill summary-only";
+        pill.textContent = row.trajectory_available ? "Detailed" : "Summary only";
+        tr.insertCell().append(pill);
+        for (const value of [row.reached_goal_source ? "Reached goal" : "Did not reach goal",
+            row.reached_goal_source ? row.completion_time_if_reached_s?.toFixed(1) : ""]) {
+            tr.insertCell().textContent = value ?? "";
+        }
+    }
+}
+
+function update(savedFilters = null) {
+    let rows = trials;
+    for (const [index, select] of filters.entries()) {
+        const key = select.id;
+        const previous = savedFilters?.[key] ?? (select.value || defaults[index]);
+        const values = [...new Set(rows.map(row => row[key]))].sort((a,b) =>
+            typeof a === "number" ? a-b : a.localeCompare(b));
+        select.replaceChildren(...values.map(value => new Option(String(value), String(value))));
+        select.disabled = !values.length;
+        if (values.some(value => String(value) === previous)) select.value = previous;
+        rows = rows.filter(row => String(row[key]) === select.value);
+    }
+
+    clearFlight();
+    render(rows);
+}
+const trajectories = /*TRAJECTORIES*/;
+const obstacles = /*OBSTACLES*/;
+const goals = /*GOALS*/;
+const experiments = /*EXPERIMENTS*/;
+const metrics = /*METRICS*/;
+const el = id => document.getElementById(id);
+const datasetId = /*DATASET_ID*/;
+const metricIds = ["distance","spread","alignment"];
+const config = {responsive:true, displaylogo:false};
+let panels = [];
+let primaryTrialId = null;
+let timer = null;
+
+function stopPlayback() {
+    clearInterval(timer);
+    timer = null;
+    for (const panel of panels) panel.play.textContent = "Play";
+}
+
+function clearFlight() {
+    stopPlayback();
+    for (const node of el("flightBody").querySelectorAll(".js-plotly-plot")) Plotly.purge(node);
+    el("flightBody").replaceChildren();
+    el("flightHeading").textContent = "";
+    el("flightStatus").classList.remove("summary-banner");
+    el("flightStatus").textContent = "Select a trial to inspect its flight.";
+    body.querySelector(".active")?.classList.remove("active");
+    panels = [];
+    primaryTrialId = null;
+    el("metricChoiceLabel").hidden = true;
+    el("metricChoice").value = "all";
+    el("flightBody").classList.remove("dual");
+    el("compareLabel").hidden = true;
+    el("compareChoice").replaceChildren();
+}
+
+function openFlight(row, tr, secondary = null) {
+    clearFlight();
+    primaryTrialId = row.experiment_id;
+    tr?.classList.add("active");
+    el("flightHeading").textContent = row.experiment_id;
+    const conditions = [row.environment, row.method, row.swarm_size + " drones",
+        row.noise_nominal_m + " m nominal noise"].join(" · ");
+    el("flightHeading").append(document.createElement("br"), document.createTextNode(conditions));
+    if (!row.trajectory_available) {
+        el("flightStatus").classList.add("summary-banner");
+        el("flightStatus").textContent = "Summary only: no detailed trajectory is available";
+        return;
+    }
+    const choice = el("compareChoice");
+    choice.add(new Option("Single flight", ""));
+    for (const other of experiments.filter(e => e.experiment_id !== row.experiment_id)) {
+        choice.add(new Option(other.experiment_id, other.experiment_id));
+    }
+    el("compareLabel").hidden = false;
+    choice.onchange = () => renderFlights(row, experiments.find(e => e.experiment_id === choice.value));
+    choice.value = secondary?.experiment_id ?? "";
+    renderFlights(row,secondary);
+}
+
+function missionData(rows) {
+    const data = rows.map(row => {
+        const frames = metrics.filter(r => r.experiment_id === row.experiment_id)
+            .sort((a,b) => a.sample_index-b.sample_index);
+        const meta = experiments.find(e => e.experiment_id === row.experiment_id);
+        const end = Math.min(frames.at(-1).time_s,meta.goal_sample_time_s ?? Infinity);
+        return {row,frames,meta,end};
+    });
+    const start = Math.max(...data.map(d => d.frames[0].time_s));
+    const end = Math.min(...data.map(d => d.end));
+    return {start,end,data:data.map(d => ({
+        ...d,frames:d.frames.filter(f => f.time_s >= start-1e-9 && f.time_s <= end+1e-9)
+    }))};
+}
+
+function renderFlights(primary, secondary) {
+    stopPlayback();
+    const container = el("flightBody");
+    for (const node of container.querySelectorAll(".js-plotly-plot")) Plotly.purge(node);
+    container.replaceChildren();
+    panels = [];
+    const rows = secondary ? [primary, secondary] : [primary];
+    container.classList.toggle("dual", Boolean(secondary));
+    const {data,start,end} = missionData(rows);
+    el("flightStatus").textContent = (secondary ? "Shared mission interval" : "Mission interval") +
+        " · " + start.toFixed(1) + "–" + end.toFixed(1) + " s";
+    el("metricChoiceLabel").hidden = false;
+    for (const [index,d] of data.entries()) {
+        const root = document.createElement("article");
+        root.className = "flight-panel";
+        container.append(root);
+        const heading = document.createElement("h4");
+        heading.textContent = "Flight " + (index ? "B" : "A") + " · " + d.row.experiment_id;
+        const condition = document.createElement("p");
+        condition.textContent = [d.row.environment,d.row.method,d.row.swarm_size+" drones",
+            d.row.noise_nominal_m+" m noise"].join(" · ");
+        root.append(heading,condition,el("detailTemplate").content.cloneNode(true));
+        for (const node of root.querySelectorAll("[id]")) node.id += "-" + index;
+        panels.push(createPanel(d.row,d.meta,d.frames,id => el(id+"-"+index)));
+    }
+    matchScales();
+    showActiveMetric();
+}
+
+function showActiveMetric() {
+    const active = el("metricChoice").value;
+    for (const panel of panels) {
+        for (const id of metricIds) {
+            const chart = panel.node(id);
+            chart.hidden = active !== "all" && active !== id;
+            if (!chart.hidden) Plotly.Plots.resize(chart).catch(() => {});
+        }
+    }
+}
+
+function matchScales() {
+    if (panels.length !== 2) return;
+    for (const id of ["distance","spread","alignment","pairDistance","speeds"]) {
+        const nodes = panels.map(panel => panel.node(id));
+        const values = nodes.flatMap(node => node.data.flatMap(trace => trace.y)).filter(Number.isFinite);
+        const max = Math.max(0.01,...values);
+        const range = id === "alignment" ? [-1.05,1.05] : [0,max*1.05];
+        for (const node of nodes) Plotly.relayout(node,{"yaxis.range":range});
+    }
+}
+
+function setTime(index) {
+    for (const panel of panels) panel.move(index);
+}
+
+function setIntervalBounds(lo,hi) {
+    stopPlayback();
+    for (const panel of panels) panel.bounds(lo,hi);
+}
+
+function createPanel(row,meta,frames,el) {
+    const matches = r => r.experiment_id === row.experiment_id;
+    const allowed = new Set(frames.map(f => f.sample_index));
+    const samples = trajectories.filter(r => matches(r) && r.phase === "mission" && allowed.has(r.sample_index));
+    const byDrone = new Map();
+    for (const sample of samples) {
+        if (!byDrone.has(sample.drone_id)) byDrone.set(sample.drone_id, new Map());
+        byDrone.get(sample.drone_id).set(sample.sample_index, sample);
+    }
+    const tracks = new Map([...byDrone].map(([id, track]) =>
+        [id, frames.map(frame => track.get(frame.sample_index) ?? null)]));
+    const prefix = row.environment + "-" + row.method + "-N" + row.swarm_size +
+        "N" + meta.noise_index + "T" + row.trial_id;
+    const flight = {frames, tracks, meta, prefix, obstacles:obstacles.filter(matches), goal:goals.find(matches),
+        times:frames.map(r => r.time_s), i:0, lo:0, hi:frames.length-1};
+    for (const id of ["start","end"]) {
+        Object.assign(el(id), {min:flight.times[0], max:flight.times.at(-1), step:meta.sample_interval_s});
+        el(id).onchange = () => {
+            const value = el(id).valueAsNumber;
+            if (!Number.isFinite(value)) return syncControls();
+            const index = nearest(value);
+            setIntervalBounds(id === "start" ? Math.min(index,flight.hi) : flight.lo,
+                              id === "end" ? Math.max(index,flight.lo) : flight.hi);
+        };
+    }
+    for (const id of ["pairA","pairB"]) {
+        for (const drone of [...tracks.keys()].sort()) el(id).add(new Option(prefix+":"+drone, drone));
+        el(id).onchange = () => {
+            const other = el(id === "pairA" ? "pairB" : "pairA");
+            if (el(id).value === other.value) other.value = [...tracks.keys()].find(d => d !== other.value);
+            drawPair();
+            matchScales();
+            drawScene();
+        };
+    }
+    el("closest").onclick = () => {
+        const frame = frames[flight.i];
+        el("pairA").value = frame.closest_a;
+        el("pairB").value = frame.closest_b;
+        drawPair();
+        matchScales();
+        drawScene();
+    };
+    el("pairA").value = frames[0].closest_a;
+    el("pairB").value = frames[0].closest_b;
+    el("cursor").oninput = () => setTime(Number(el("cursor").value));
+    el("play").onclick = () => {
+        if (timer) return stopPlayback();
+        if (flight.i >= flight.hi) setTime(flight.lo);
+        if (flight.lo === flight.hi) return;
+        for (const panel of panels) panel.play.textContent = "Pause";
+        timer = setInterval(() => {
+            setTime(flight.i+1);
+            if (flight.i >= flight.hi) stopPlayback();
+        }, meta.sample_interval_s * 1000);
+    };
+    syncControls();
+    for (const [id,key,label] of [["distance","d_min_model_m","Minimum model distance (m)"],
+        ["spread","rms_spread_m","RMS spread R (m)"],["alignment","direction_alignment","Alignment Φ"]]) {
+        drawSeries(id,label,[{y:frames.map(r => r[key]),name:label}],true);
+    }
+    drawPair();
+    drawScene();
+    const jump = entry => {
+        el("pairA").value = entry.drone_a;
+        el("pairB").value = entry.drone_b;
+        drawPair();
+        matchScales();
+        setIntervalBounds(nearest(entry.start_s), nearest(entry.end_s));
+        setTime(nearest(entry.cursor_s ?? entry.start_s));
+    };
+    const evidence = setupEvidence(row, flight, el, jump);
+    const selectedPair = () => ({drone_a:el("pairA").value,drone_b:el("pairB").value});
+    const snapshot = () => ({
+        experiment_id:row.experiment_id,
+        ...selectedPair(),
+        ...evidence.snapshot(),
+        camera:readCamera(el("scene").layout?.scene?.camera),
+        speed_visibility:el("speeds").data.map(trace => trace.visible ?? true)
+    });
+    const restore = async state => {
+        el("pairA").value = state.drone_a;
+        el("pairB").value = state.drone_b;
+        await drawPair();
+        evidence.restore(state);
+        await drawScene();
+        if (state.camera) await Plotly.relayout(el("scene"),{"scene.camera":state.camera});
+        await Plotly.restyle(el("speeds"),{visible:state.speed_visibility},[0,1]);
+    };
+    const timeline = () => ({
+        start_s:flight.times[flight.lo],end_s:flight.times[flight.hi],cursor_s:flight.times[flight.i]
+    });
+    return {node:el, play:el("play"), move, bounds, jump, snapshot, restore, timeline, nearest};
+
+    function nearest(time) {
+        return flight.times.reduce((best,t,i,ts) => Math.abs(t-time)<Math.abs(ts[best]-time) ? i : best,0);
+    }
+
+    function syncControls() {
+        const {times,lo,hi,i} = flight;
+        el("start").value = times[lo].toFixed(1);
+        el("end").value = times[hi].toFixed(1);
+        Object.assign(el("cursor"), {min:lo,max:hi,value:i});
+        el("time").textContent = times[i].toFixed(1)+" s";
+    }
+
+    function markers() {
+        const {times,lo,hi,i} = flight;
+        return [
+            {type:"rect",xref:"x",yref:"paper",x0:times[lo],x1:times[hi],y0:0,y1:1,
+             fillcolor:"rgba(8,126,131,.09)",line:{width:0},layer:"below"},
+            {type:"line",xref:"x",yref:"paper",x0:times[i],x1:times[i],y0:0,y1:1,line:{color:"#a33d20",width:2}}
+        ];
+    }
+
+    function move(index) {
+        flight.i = Math.min(flight.hi,Math.max(flight.lo,index));
+        syncControls();
+        drawScene();
+        for (const id of ["distance","spread","alignment","pairDistance","speeds"]) {
+            Plotly.relayout(el(id),{shapes:markers(),selections:[]});
+        }
+    }
+
+    function bounds(lo,hi) {
+        flight.lo = lo;
+        flight.hi = hi;
+        move(flight.i);
+    }
+
+    function drawSeries(id,label,series,brush=false) {
+        const node = el(id);
+        const traces = series.map(s => ({...s,x:flight.times,type:"scatter",mode:"lines+markers",
+            marker:{size:4},connectgaps:false}));
+        const layout = {height:220,margin:{l:82,r:24,t:18,b:46},showlegend:series.length>1,
+            legend:{orientation:"h"},xaxis:{title:{text:"Mission time (s)"},range:[flight.times[0],flight.times.at(-1)],fixedrange:true},
+            yaxis:{title:{text:label},fixedrange:true},dragmode:brush ? "select" : false,selectdirection:"h",
+            shapes:markers()};
+        const existing = Boolean(node.data);
+        const drawn = Plotly.react(node,traces,layout,config);
+        if (existing) return drawn;
+        node.on("plotly_click",event => {
+            const index = nearest(event.points[0].x);
+            if (index < flight.lo || index > flight.hi) setIntervalBounds(Math.min(index,flight.lo),Math.max(index,flight.hi));
+            setTime(index);
+        });
+        if (brush) node.on("plotly_selected",event => {
+            if (event?.range?.x) {
+                const [a,b] = event.range.x;
+                setIntervalBounds(nearest(Math.min(a,b)),nearest(Math.max(a,b)));
+            }
+        });
+        return drawn;
+    }
+
+    function drawPair() {
+        const {tracks,meta,prefix} = flight;
+        const a = tracks.get(el("pairA").value), b = tracks.get(el("pairB").value);
+        const distances = a.map((p,i) => modelDistance(p,b[i],meta));
+        const distance = drawSeries("pairDistance","Model distance (m)",[{y:distances,name:"Pair distance"}]);
+        const speeds = drawSeries("speeds","Speed (m/s)",[el("pairA").value,el("pairB").value].map(id => ({
+            y:tracks.get(id).map(p => p?.logged_speed_m_s ?? null), name:prefix+":"+id
+        })));
+        return Promise.all([distance,speeds]);
+    }
+
+    function spatial(points,options) {
+        return {type:"scatter3d",x:points.map(p => p?.x_m ?? null),y:points.map(p => p?.y_m ?? null),
+            z:points.map(p => p?.z_m ?? null),...options};
+    }
+
+    function drawScene() {
+        const {tracks,lo,hi,i,prefix} = flight;
+        const traces = [];
+        for (const [drone,track] of tracks) {
+            const name = prefix+":"+drone;
+            const color = drone === el("pairA").value ? "#245cb0" :
+                drone === el("pairB").value ? "#df7028" : "#408e86";
+            traces.push(spatial(track.slice(lo,hi+1),{name,mode:"lines",opacity:0.45,line:{color,width:3}}));
+            traces.push(spatial([track[i]],{name,mode:"markers",marker:{color,size:5},
+                hovertemplate:name+"<br>(%{x:.2f}, %{y:.2f}, %{z:.2f}) m<extra></extra>"}));
+        }
+        traces.push(spatial([tracks.get(el("pairA").value)[i],tracks.get(el("pairB").value)[i]],
+            {name:"Selected pair",mode:"lines",line:{color:"#313b48",width:5}}));
+        traces.push(spatial(flight.obstacles,{name:"Obstacle centers",mode:"markers",
+            text:flight.obstacles.map(o => o.obstacle_id),marker:{color:"#79746c",size:5,symbol:"diamond"}}));
+        traces.push(spatial([flight.goal],{name:"Goal",mode:"markers+text",text:["Goal"],
+            marker:{size:7,color:"#9b4269"},textposition:"top center"}));
+        return Plotly.react(el("scene"),traces,{height:450,margin:{l:0,r:0,t:0,b:0},showlegend:false,
+            uirevision:prefix,scene:{aspectmode:"data",xaxis:{title:{text:"X (m)"}},
+                yaxis:{title:{text:"Y (m)"}},zaxis:{title:{text:"Z (m)"}}}},config);
+    }
+}
+const observationKey = "swarm-trial-observations-v1";
+let observations = [];
+try {
+    const stored = JSON.parse(localStorage.getItem(observationKey));
+    if (Array.isArray(stored)) observations = stored;
+} catch {
+    // Notes remain usable for this session if browser storage is unavailable.
+}
+
+function modelDistance(a, b, meta) {
+    if (!a || !b || ![a.x_m,a.y_m,a.z_m,b.x_m,b.y_m,b.z_m].every(Number.isFinite)) return null;
+    return Math.hypot((a.x_m-b.x_m)*meta.distance_scale_x,
+        (a.y_m-b.y_m)*meta.distance_scale_y,(a.z_m-b.z_m)*meta.distance_scale_z);
+}
+
+function detectEvents(flight, threshold_m, k) {
+    const {frames,tracks,lo,hi,meta} = flight;
+    const ids = [...tracks.keys()].sort();
+    const events = [];
+    for (const [index, drone_a] of ids.entries()) {
+        for (const drone_b of ids.slice(index+1)) {
+            const a = tracks.get(drone_a), b = tracks.get(drone_b);
+            let start = null;
+            let min_distance_m = Infinity;
+            const finish = end => {
+                if (start !== null && end-start+1 >= k) {
+                    events.push({experiment_id:meta.experiment_id, trial_id:meta.trial_id, drone_a, drone_b,
+                        start_s:frames[start].time_s, end_s:frames[end].time_s,
+                        start_sample:frames[start].sample_index, end_sample:frames[end].sample_index,
+                        samples:end-start+1, threshold_m, k, min_distance_m});
+                }
+                start = null;
+                min_distance_m = Infinity;
+            };
+            for (let i = lo; i <= hi; i++) {
+                if (i > lo && frames[i].sample_index !== frames[i-1].sample_index+1) finish(i-1);
+                const distance = modelDistance(a[i],b[i],meta);
+                if (!Number.isFinite(distance) || distance >= threshold_m) {
+                    finish(i-1);
+                    continue;
+                }
+                start ??= i;
+                min_distance_m = Math.min(min_distance_m,distance);
+            }
+            finish(hi);
+        }
+    }
+    return events.sort((a,b) => a.start_sample-b.start_sample);
+}
+
+function classifyEvents(a, b) {
+    const overlaps = (left,right) => left.drone_a === right.drone_a && left.drone_b === right.drone_b
+        && left.start_sample <= right.end_sample && right.start_sample <= left.end_sample;
+    return [
+        ...b.map(event => {
+            const baseline = a.filter(other => overlaps(event,other));
+            return {...event,status:baseline.length ? "Retained" : "Added",baseline};
+        }),
+        ...a.filter(event => !b.some(other => overlaps(event,other)))
+            .map(event => ({...event,status:"Removed"}))
+    ];
+}
+
+function setupEvidence(row, flight, el, jump) {
+    let result = null;
+    const pairLabel = entry => [entry.drone_a,entry.drone_b].map(id => flight.prefix+":"+id).join(" / ");
+    const intervalLabel = entry => entry.start_s.toFixed(1)+"–"+entry.end_s.toFixed(1);
+    const noteList = el("observations");
+    const timeSpan = () => ({start_s:flight.times[flight.lo],end_s:flight.times[flight.hi]});
+    const resetResults = () => {
+        result = null;
+        el("exportEvents").disabled = true;
+        el("eventTable").hidden = true;
+        el("eventTable").tBodies[0].replaceChildren();
+        el("eventStatus").textContent = "Scan the selected interval to find events.";
+    };
+    el("compareThresholds").onchange = () => {
+        const compare = el("compareThresholds").checked;
+        el("thresholdBLabel").hidden = !compare;
+        el("comparisonHelp").hidden = !compare;
+        resetResults();
+    };
+    for (const id of ["thresholdA","thresholdB","eventK"]) el(id).oninput = resetResults;
+    function scanEvents(interval = timeSpan()) {
+        resetResults();
+        const thresholdA = el("thresholdA").valueAsNumber;
+        const thresholdB = el("thresholdB").valueAsNumber;
+        const compare = el("compareThresholds").checked;
+        const k = el("eventK").valueAsNumber;
+        if (!Number.isInteger(k) || k < 2 || !Number.isFinite(thresholdA) || thresholdA < 0 ||
+            (compare && (!Number.isFinite(thresholdB) || thresholdB < 0))) {
+            el("eventStatus").textContent = "Enter nonnegative thresholds and an integer k of at least 2.";
+            return;
+        }
+
+        const scan = {...flight,lo:flight.times.indexOf(interval.start_s),hi:flight.times.indexOf(interval.end_s)};
+        const a = detectEvents(scan,thresholdA,k);
+        const b = compare ? detectEvents(scan,thresholdB,k) : null;
+        const entries = compare ? classifyEvents(a,b) : a.map(event => ({...event,status:"Match"}));
+        result = {experiment_id:row.experiment_id, trial_id:row.trial_id, interval,
+            sample_interval_s:flight.meta.sample_interval_s, threshold_a_m:thresholdA,
+            threshold_b_m:compare ? thresholdB : null, k, events_a:a, events_b:b,
+            results:entries.map(entry => ({...entry,pair_label:pairLabel(entry)}))};
+        const counts = compare ? ["Retained","Added","Removed"]
+            .map(status => entries.filter(entry => entry.status === status).length+" "+status.toLowerCase()).join(", ")
+            : entries.length+" matching events";
+        el("eventStatus").textContent = "Scanned "+intervalLabel(result.interval)+" s · "+
+            (entries.length ? counts : "No events match the rule in this interval.");
+        el("exportEvents").disabled = false;
+        el("eventTable").hidden = !entries.length;
+        for (const event of entries) {
+            const tr = el("eventTable").tBodies[0].insertRow();
+            const button = document.createElement("button");
+            button.textContent = event.status;
+            button.title = "Jump to this event";
+            tr.insertCell().append(button);
+            tr.onclick = () => jump(event);
+            const baseline = event.baseline?.length ?
+                " · A: "+event.baseline.map(item => intervalLabel(item)+" s").join(", ") : "";
+            const rule = event.threshold_m+" m / k="+event.k+" · "+event.samples+" samples";
+            for (const value of [event.experiment_id,pairLabel(event),intervalLabel(event)+baseline,rule,
+                event.min_distance_m.toFixed(4)]) tr.insertCell().textContent = value;
+        }
+    }
+    el("scanEvents").onclick = () => scanEvents();
+
+    el("exportEvents").onclick = () => {
+        if (!result) return;
+        const blob = new Blob([JSON.stringify(result,null,2)+"\n"],{type:"application/json"});
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = row.experiment_id+(result.events_b ? "-threshold-comparison" : "-events")+".json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url),1000);
+    };
+
+    const showNotes = () => {
+        noteList.replaceChildren();
+        for (const entry of observations.filter(note => note.experiment_id === row.experiment_id)) {
+            const item = document.createElement("li");
+            const button = document.createElement("button");
+            button.textContent = intervalLabel(entry)+" s · cursor "+entry.cursor_s.toFixed(1)+" s · "+pairLabel(entry);
+            button.onclick = () => {
+                if (entry.start_s < flight.times[0] || entry.end_s > flight.times.at(-1)) {
+                    update(Object.fromEntries(filters.map(select => [select.id,String(row[select.id])])));
+                    const summary = trials.find(trial => trial.experiment_id === row.experiment_id);
+                    openFlight(summary,optionsRow(row.experiment_id));
+                    panels[0].jump(entry);
+                } else {
+                    jump(entry);
+                }
+            };
+            item.append(button,document.createTextNode("\n"+entry.note));
+            noteList.append(item);
+        }
+    };
+    el("saveObservation").onclick = () => {
+        const input = el("observation");
+        const note = input.value.trim();
+        if (!note) {
+            el("observationStatus").textContent = "Enter a note before saving.";
+            return;
+        }
+        observations.push({experiment_id:row.experiment_id,...timeSpan(),cursor_s:flight.times[flight.i],
+            drone_a:el("pairA").value,drone_b:el("pairB").value,note});
+        input.value = "";
+        showNotes();
+        try {
+            const existing = JSON.parse(localStorage.getItem(observationKey));
+            const combined = [...(Array.isArray(existing) ? existing : []),...observations];
+            const distinct = [...new Map(combined.map(note => [observationIdentity(note),note])).values()];
+            localStorage.setItem(observationKey,JSON.stringify(distinct));
+            el("observationStatus").textContent = "Observation saved in this browser.";
+        } catch {
+            el("observationStatus").textContent = "Observation saved for this session. Browser storage is unavailable.";
+        }
+    };
+    showNotes();
+    return {
+        snapshot: () => ({
+            rule:{threshold_a_m:el("thresholdA").valueAsNumber, threshold_b_m:el("thresholdB").valueAsNumber,
+                compare:el("compareThresholds").checked, k:el("eventK").valueAsNumber},
+            scan_interval:result?.interval ?? null,
+            draft:el("observation").value
+        }),
+        restore: state => {
+            el("thresholdA").value = state.rule.threshold_a_m ?? "";
+            el("thresholdB").value = state.rule.threshold_b_m ?? "";
+            el("eventK").value = state.rule.k ?? "";
+            el("compareThresholds").checked = state.rule.compare;
+            el("compareThresholds").onchange();
+            el("observation").value = state.draft;
+            if (state.scan_interval) scanEvents(state.scan_interval);
+        }
+    };
+}
+
+function optionsRow(experimentId) {
+    return [...body.rows].find(tr => tr.cells[0].textContent === experimentId);
+}
+
+function readCamera(camera) {
+    if (!camera) return null;
+    const vectors = Object.fromEntries(["eye","center","up"].map(key =>
+        [key,Object.fromEntries(["x","y","z"].map(axis => [axis,camera[key]?.[axis]]))]));
+    return {...vectors,projection:{type:camera.projection?.type ?? "perspective"}};
+}
+
+function observationIdentity(note) {
+    return JSON.stringify([note.experiment_id,note.start_s,note.end_s,note.cursor_s,
+        note.drone_a,note.drone_b,note.note]);
+}
+
+function captureAnalysis() {
+    return {
+        format:"swarm-trial-analysis",
+        version:1,
+        dataset:datasetId,
+        filters:Object.fromEntries(filters.map(select => [select.id,select.value])),
+        primary_trial_id:primaryTrialId,
+        comparison_trial_id:el("compareChoice").value || null,
+        active_metric:el("metricChoice").value,
+        timeline:panels[0]?.timeline() ?? null,
+        flight_panels:panels.map(panel => panel.snapshot()),
+        overview_axes:Object.fromEntries(["xaxis","yaxis"].map(axis => {
+            const layout = plot.layout?.[axis];
+            return [axis, layout?.autorange === true ? null : layout?.range ?? null];
+        })),
+        observations
+    };
+}
+
+function requireAnalysis(valid, message) {
+    if (!valid) throw new Error(message);
+}
+
+function isRecord(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validateTimeline(timeline, frames, cursorRequired, context) {
+    const times = new Set(frames.map(frame => frame.time_s));
+    requireAnalysis(isRecord(timeline) && times.has(timeline.start_s) && times.has(timeline.end_s)
+        && timeline.start_s <= timeline.end_s, context+" interval is outside the available mission samples.");
+    if (cursorRequired) {
+        requireAnalysis(times.has(timeline.cursor_s) && timeline.cursor_s >= timeline.start_s
+            && timeline.cursor_s <= timeline.end_s, context+" cursor is outside the saved interval.");
+    }
+}
+
+function validatePair(saved, experimentId, frames, context) {
+    const samples = new Set(frames.map(frame => frame.sample_index));
+    const ids = new Set(trajectories.filter(row => row.experiment_id === experimentId
+        && row.phase === "mission" && samples.has(row.sample_index)).map(row => row.drone_id));
+    requireAnalysis(ids.has(saved.drone_a) && ids.has(saved.drone_b) && saved.drone_a !== saved.drone_b,
+        context+" refers to an unavailable drone pair.");
+}
+
+function validateAnalysis(state) {
+    const check = requireAnalysis;
+    check(isRecord(state) && state.format === "swarm-trial-analysis",
+        "Choose a dashboard analysis JSON file exported with Export analysis JSON.");
+    check(state.version === 1,"This analysis file version is unsupported.");
+    check(state.dataset === datasetId,"This analysis was saved with a different dashboard dataset.");
+    check(isRecord(state.filters) && filters.every(select => typeof state.filters[select.id] === "string"),
+        "The file is missing overview filters.");
+    const condition = trials.filter(row =>
+        filters.every(select => String(row[select.id]) === state.filters[select.id]));
+    check(condition.length > 0,"The saved filter combination is unavailable.");
+    const primary = condition.find(row => row.experiment_id === state.primary_trial_id);
+    check(state.primary_trial_id === null || primary,"The primary trial is unavailable under the saved filters.");
+    const secondary = experiments.find(row => row.experiment_id === state.comparison_trial_id);
+    check(state.comparison_trial_id === null || (primary?.trajectory_available && secondary
+        && secondary.experiment_id !== primary.experiment_id),"The comparison trial is unavailable or duplicates the primary trial.");
+    const rows = primary?.trajectory_available ? [primary,...(secondary ? [secondary] : [])] : [];
+    check(["all",...metricIds].includes(state.active_metric) && (rows.length || state.active_metric === "all"),
+        "The active metric is invalid.");
+    check(Array.isArray(state.flight_panels) && state.flight_panels.length === rows.length,"The flight panels do not match the saved trials.");
+    const data = rows.length ? missionData(rows).data : [];
+    if (rows.length) {
+        for (const {frames} of data) validateTimeline(state.timeline,frames,true,"The saved");
+    } else {
+        check(state.timeline === null,"An analysis without a detailed flight cannot contain a timeline.");
+    }
+    for (const [index,{row,frames}] of data.entries()) {
+        const saved = state.flight_panels[index];
+        const context = "Flight "+(index === 0 ? "A" : "B");
+        check(isRecord(saved) && saved.experiment_id === row.experiment_id,context+" has a mismatched trial ID.");
+        validatePair(saved,row.experiment_id,frames,context);
+        const rule = saved.rule;
+        const threshold = value => value === null || Number.isFinite(value) && value >= 0;
+        check(isRecord(rule) && threshold(rule.threshold_a_m) && threshold(rule.threshold_b_m)
+            && (rule.k === null || Number.isInteger(rule.k) && rule.k >= 2) && typeof rule.compare === "boolean",
+            context+" has invalid rule settings. Use nonnegative thresholds and an integer k of at least 2.");
+        if (saved.scan_interval !== null) {
+            check(rule.threshold_a_m !== null && rule.k !== null && (!rule.compare || rule.threshold_b_m !== null),
+                context+" is missing the rule settings for its saved scan.");
+            validateTimeline(saved.scan_interval,frames,false,context+"'s scan");
+        }
+        check(typeof saved.draft === "string",context+" has an invalid observation draft.");
+        const camera = saved.camera;
+        check(camera === null || (isRecord(camera) && ["eye","center","up"].every(key =>
+            isRecord(camera[key]) && ["x","y","z"].every(axis => Number.isFinite(camera[key][axis])))
+            && ["perspective","orthographic"].includes(camera.projection?.type)),context+" has an invalid camera setting.");
+        check(Array.isArray(saved.speed_visibility) && saved.speed_visibility.length === 2
+            && saved.speed_visibility.every(value => [true,false,"legendonly"].includes(value)),
+            context+" has invalid speed trace visibility.");
+    }
+    check(isRecord(state.overview_axes) && ["xaxis","yaxis"].every(axis => {
+        const range = state.overview_axes[axis];
+        return range === null || Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) && range[0] !== range[1];
+    }),"The overview chart axes are invalid.");
+    check(Array.isArray(state.observations),"The observations list is missing.");
+    for (const note of state.observations) {
+        const row = isRecord(note) && experiments.find(exp => exp.experiment_id === note.experiment_id);
+        check(row && typeof note.note === "string" && note.note.trim(),"An observation has an unavailable trial or blank text.");
+        const [{frames}] = missionData([row]).data;
+        validateTimeline(note,frames,true,"An observation's");
+        validatePair(note,row.experiment_id,frames,"An observation");
+    }
+    return {primary,secondary};
+}
+
+async function applyAnalysis(state, {primary,secondary}) {
+    observations = state.observations.slice();
+    update(state.filters);
+    if (primary) openFlight(primary,optionsRow(primary.experiment_id),secondary);
+    el("metricChoice").value = state.active_metric;
+    showActiveMetric();
+    if (panels.length) {
+        const {nearest} = panels[0];
+        const {start_s,end_s,cursor_s} = state.timeline;
+        setIntervalBounds(nearest(start_s),nearest(end_s));
+        setTime(nearest(cursor_s));
+        await Promise.all(panels.map((panel,index) => panel.restore(state.flight_panels[index])));
+        matchScales();
+    }
+    if (plot.data) {
+        const ranges = Object.fromEntries(Object.entries(state.overview_axes)
+            .filter(([,range]) => range !== null).map(([axis,range]) => [axis+".range",range]));
+        if (Object.keys(ranges).length) await Plotly.relayout(plot,ranges);
+    }
+}
+
+function showAnalysisStatus(message, kind = "success") {
+    const status = el("analysisStatus");
+    status.hidden = false;
+    status.dataset.kind = kind;
+    status.textContent = message;
+}
+
+el("metricChoice").onchange = showActiveMetric;
+el("saveAnalysis").onclick = () => {
+    try {
+        const text = JSON.stringify(captureAnalysis(),null,2);
+        const state = JSON.parse(text);
+        validateAnalysis(state);
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([text],{type:"application/json"}));
+        link.download = (state.primary_trial_id ?? "swarm-trial-overview")+
+            (state.comparison_trial_id ? "-comparison" : "")+"-analysis.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href),1000);
+        showAnalysisStatus("Analysis exported. Put the JSON in your analysis folder.");
+    } catch (error) {
+        showAnalysisStatus("Export failed. "+error.message,"error");
+    }
+};
+el("openAnalysis").onclick = () => el("analysisFile").click();
+el("analysisFile").onchange = async event => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    el("openAnalysis").disabled = el("saveAnalysis").disabled = true;
+    showAnalysisStatus("Restoring analysis…","pending");
+    try {
+        let state;
+        try {
+            state = JSON.parse(await file.text());
+        } catch {
+            throw new Error("The file could not be read as JSON.");
+        }
+        const selection = validateAnalysis(state);
+        await applyAnalysis(state,selection);
+        showAnalysisStatus("Analysis restored from "+file.name+".");
+    } catch (error) {
+        showAnalysisStatus("Import failed. "+error.message,"error");
+    } finally {
+        el("openAnalysis").disabled = el("saveAnalysis").disabled = false;
+    }
+};
+
+filters.forEach(select => select.addEventListener("change", () => update()));
+update();
+</script></body></html>
+
+
+
+
+

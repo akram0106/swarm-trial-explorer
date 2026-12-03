@@ -4,8 +4,7 @@ Explore course-provided drone-swarm telemetry from repeated trials and inspect i
 
 ## Academic context and attribution
 
-Akram’s individual technical implementation. Submitted coursework paperwork listed Yahya Bouha, who did not contribute to the implementation, according to Akram. The original A3 AI disclosure identifies separate contributions to data review, classmate sessions and documentation. A1 explored one flight, A2 added coordination analysis with disclosed Gemini assistance, and A3 compared repeated trials. Teammate consent has been confirmed by Akram. Course publication permission remains to be checked.
-
+My individual technical implementation. classmate sessions and documentation. A1 explored one flight, A2 added coordination analysis with disclosed Gemini assistance, and A3 compared repeated trials.
 ## Run
 
 From this directory, install dependencies with `python -m pip install -r requirements.txt` in a virtual environment.
